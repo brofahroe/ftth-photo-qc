@@ -39,53 +39,39 @@ Browser HP mewajibkan koneksi **HTTPS** untuk mengizinkan akses **Kamera** dan *
 
 ---
 
-## Mode Kolaborasi Multi-User & Sinkronisasi Nextcloud
+## Penyimpanan Data
 
-Aplikasi ini mendukung kolaborasi langsung di lapangan antar beberapa teknisi yang mengerjakan task yang sama secara bersamaan:
+Dokumen, metadata, dan foto kerja disimpan di IndexedDB pada browser/perangkat yang membuatnya. Sinkronisasi antarperangkat, antrean offline, resolusi konflik, presence, dan kolaborasi realtime tidak tersedia. Perangkat lain tidak otomatis menerima dokumen.
 
-- **Database Metadata**: SQLite lokal server (`data/photoqc.db`) dengan mode WAL untuk performa tulis tinggi.
-- **Realtime Presence & Soft Lock**: Menggunakan **Socket.io** agar saat Teknisi A membuka slot kamera tertentu, slot tersebut otomatis ditandai `Sedang difoto oleh [Nama]` di layar teknisi lain sehingga tidak bertabrakan.
-- **Penyimpanan Nextcloud Otomatis**: Foto dan laporan PDF otomatis diunggah ke Nextcloud via WebDAV secara asinkron di latar belakang.
-- **Offline-First Resilience**: Saat koneksi 4G di lapangan terputus, pengambilan foto tetap berjalan mulus menggunakan IndexedDB lokal HP dan akan otomatis disinkronkan ke server & Nextcloud begitu sinyal kembali.
-- **Antrean Sinkronisasi Lokal**: Dokumen dan foto yang dibuat atau diimpor saat offline disimpan di antrean browser dan dikirim ulang saat koneksi pulih. Tombol **Sync** menjalankan sinkronisasi dua arah dengan server Photo QC; konflik edit di perangkat berbeda meminta pilihan versi secara eksplisit.
+Foto hasil kamera/upload disimpan langsung ke satu tujuan aktif, dan PDF disimpan saat dibuat. Tujuannya dapat dipilih melalui **Setting → Penyimpanan**:
 
-Setiap browser/perangkat memiliki IndexedDB sendiri. Pastikan antrean sync kosong sebelum menghapus data situs atau berpindah browser; data lokal yang belum terkirim belum menjadi salinan Nextcloud.
+- **Lokal**: folder storage persisten backend.
+- **Nextcloud**: unggah melalui WebDAV.
+- **Google Drive**: unggah melalui Google Drive API.
+- **WebDAV**: server WebDAV lain.
 
-### Cara Menjalankan Server Kolaborasi:
+Saat perangkat offline, dokumen/foto tetap ada di browser lokal, tetapi foto/PDF tidak dikirim dan tidak akan masuk antrean untuk diunggah otomatis kemudian. Gunakan ekspor ZIP untuk membawa salinan dokumen lokal ke perangkat lain.
 
-1. Salin `.env.example` menjadi `.env` lalu sesuaikan konfigurasi Nextcloud Anda:
-   ```env
-   PORT=3001
-   CORS_ORIGIN=*
+### Konfigurasi Penyimpanan Backend
 
-   # Konfigurasi Nextcloud WebDAV
-   NEXTCLOUD_URL=https://cloud.perusahaan.com
-   NEXTCLOUD_USERNAME=admin
-   NEXTCLOUD_PASSWORD=app_token_atau_password_anda
-   NEXTCLOUD_BASE_DIR=/PhotoQC
-   ```
+1. Salin `.env.example` menjadi `.env`. Kredensial cloud hanya diatur pada environment backend, jangan gunakan prefix `VITE_`.
+2. Pilih provider dengan `STORAGE_PROVIDER=local|nextcloud|google_drive|webdav`. Bila tidak diatur, Nextcloud dipilih jika kredensial Nextcloud lengkap; jika tidak, penyimpanan lokal dipakai.
+3. Untuk Nextcloud, atur `NEXTCLOUD_URL`, `NEXTCLOUD_USERNAME`, `NEXTCLOUD_PASSWORD`, dan opsional `NEXTCLOUD_BASE_DIR`.
+4. Untuk WebDAV umum, atur `WEBDAV_URL`, `WEBDAV_USERNAME`, `WEBDAV_PASSWORD`, dan opsional `WEBDAV_BASE_DIR`.
+5. Untuk Google Drive, aktifkan Drive API dan atur `GOOGLE_DRIVE_CLIENT_ID`, `GOOGLE_DRIVE_CLIENT_SECRET`, serta `GOOGLE_DRIVE_REFRESH_TOKEN`. Refresh token harus memiliki akses `drive.file`. `GOOGLE_DRIVE_FOLDER_ID` opsional; tanpa itu, aplikasi membuat folder di root Drive yang diotorisasi.
+6. Jalankan server dengan `npm run server` (Node.js 22+). Gunakan persistent storage dan, untuk penyimpanan lokal, set `PHOTOQC_STORAGE_DIR` ke direktori tersebut.
+7. Pilih **Setting → Penyimpanan**, tes koneksi, lalu pilih **Gunakan Tujuan Ini**.
 
-2. Jalankan server:
-   ```bash
-   npm run server
-   ```
-   Server akan berjalan di `http://localhost:3001` (sekaligus menyajikan frontend dan WebSocket).
-
-3. Untuk development frontend mandiri dengan Vite:
-   ```bash
-   npm run dev
-   ```
-   Vite akan otomatis mem-proxy request `/api` dan `/socket.io` ke server backend di port 3001.
+Mengganti provider tidak memindahkan atau menghapus file yang sudah tersimpan di provider sebelumnya. Konfigurasi Nextcloud lama dan file yang sudah ada tetap dibiarkan.
 
 ### Deploy frontend di Vercel dan backend terpisah
 
-`vercel.json` hanya men-deploy frontend statis. Backend Photo QC (Express, SQLite, upload file, Socket.IO, dan worker Nextcloud) harus dijalankan pada host Node.js terpisah dengan penyimpanan persisten.
+`vercel.json` hanya men-deploy frontend statis. Backend Express harus dijalankan pada host Node.js terpisah. Pasang persistent disk dan set `PHOTOQC_STORAGE_DIR`; filesystem ephemeral dapat menghilangkan dokumen lokal backend setelah restart/deploy.
 
-1. Deploy repository di host Node.js dan jalankan `npm run server` (Node.js 22+). Pasang persistent disk pada `/app/storage` dan set `PHOTOQC_STORAGE_DIR=/app/storage`; database SQLite, foto, dan PDF akan disimpan di sana. Jangan mengandalkan filesystem ephemeral/free-tier untuk backend produksi karena restart atau deploy dapat menghapus antrean dan file yang belum tersinkron.
-2. Atur `NEXTCLOUD_URL`, `NEXTCLOUD_USERNAME`, dan `NEXTCLOUD_PASSWORD` pada environment backend tersebut, lalu restart/redeploy backend. Untuk Docker, direktori storage dapat diubah lewat `PHOTOQC_STORAGE_DIR`.
-3. Di Vercel, atur `VITE_API_URL` ke URL publik backend, misalnya `https://photo-qc-api.example.com` (tanpa `/` di akhir), untuk environment Production.
-4. Redeploy frontend Vercel agar `VITE_API_URL` masuk ke build. Jangan gunakan prefix `VITE_` untuk kredensial Nextcloud karena variabel `VITE_*` tersedia di browser.
-5. Buka aplikasi dan pilih **Nextcloud** → **Tes Koneksi WebDAV**.
+1. Deploy repository di host Node.js dan jalankan `npm run server`.
+2. Atur variabel provider yang dibutuhkan pada environment backend, lalu restart/redeploy backend.
+3. Di Vercel, atur `VITE_API_URL` ke URL publik backend, misalnya `https://photo-qc-api.example.com` (tanpa `/` di akhir), lalu redeploy frontend.
+4. Pilih dan tes tujuan penyimpanan di **Setting → Penyimpanan**.
 
 ---
 

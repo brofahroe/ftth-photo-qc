@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   Archive,
-  AlertTriangle,
   Building2,
   Camera,
   ChevronDown,
@@ -21,8 +20,6 @@ import {
   Wifi,
   WifiOff,
   Cloud,
-  User,
-  RefreshCw,
   Settings,
 } from 'lucide-react';
 import { DEFAULT_MORA_LOGO, DEFAULT_ZTE_LOGO } from '../assets/defaultLogos';
@@ -34,27 +31,17 @@ import {
   importDocumentFromZip,
 } from '../db/database';
 import {
-  getNextcloudStatus,
-} from '../services/apiSync';
-import {
-  enqueueDocDelete,
-  enqueueDocUpsert,
-  enqueuePhotoUpsert,
-  resolveSyncConflict,
-  syncAllWithServer,
-} from '../services/syncQueue';
-import {
-  getStoredUserName,
-  promptForUserNameIfNeeded,
-  setStoredUserName,
-} from '../services/userService';
+  deleteStoredPhoto,
+  getStorageStatus,
+  savePhotoToStorage,
+  StorageProvider,
+} from '../services/storageApi';
 import { DOCUMENT_TYPES, generateId } from '../presets/documentPresets';
 import { DocumentType, QcDocument } from '../types';
 import { ExportPdfModal } from './ExportPdfModal';
 import { HelpGuideModal } from './HelpGuideModal';
 import { NewDocumentModal } from './NewDocumentModal';
-import { NextcloudModal } from './NextcloudModal';
-import { SyncConflictModal } from './SyncConflictModal';
+import { StorageSettingsModal } from './StorageSettingsModal';
 import { SiteReferenceModal } from './SiteReferenceModal';
 import { VendorSettingsModal } from './VendorSettingsModal';
 
@@ -67,21 +54,19 @@ interface DashboardProps {
   onOpenDocument: (docId: string) => void;
 }
 
+const storageProviderLabels: Record<StorageProvider, string> = {
+  local: 'Lokal',
+  nextcloud: 'Nextcloud',
+  google_drive: 'Google Drive',
+  webdav: 'WebDAV',
+};
+
 export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
   const docs = useLiveQuery(
     () => db.documents.orderBy('updatedAt').reverse().toArray(),
     [],
     [] as QcDocument[]
   );
-  const pendingSyncItems = useLiveQuery(() => db.syncOutbox.toArray(), [], []);
-  const pendingSyncCount = pendingSyncItems.length;
-  const queueSyncError = pendingSyncItems.find((item) => item.lastError)?.lastError;
-  const syncConflicts = useLiveQuery(
-    () => db.syncConflicts.filter((conflict) => !conflict.resolvedAt).toArray(),
-    [],
-    []
-  );
-
   const [filterType, setFilterType] = useState<'ALL' | DocumentType>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => new Set());
@@ -92,13 +77,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
   const [showHelpModal, setShowHelpModal] = useState<boolean>(false);
   const [exportTargetDoc, setExportTargetDoc] = useState<QcDocument | null>(null);
   const [importingZip, setImportingZip] = useState<boolean>(false);
-  const [showNextcloudModal, setShowNextcloudModal] = useState<boolean>(false);
-  const [nextcloudConfigured, setNextcloudConfigured] = useState<boolean>(false);
-  const [userName, setUserName] = useState<string>(() => getStoredUserName() || 'Teknisi Lapangan');
-  const [isSyncing, setIsSyncing] = useState<boolean>(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [showSyncConflicts, setShowSyncConflicts] = useState<boolean>(false);
-  const [resolvingConflictId, setResolvingConflictId] = useState<string | null>(null);
+  const [showStorageModal, setShowStorageModal] = useState<boolean>(false);
+  const [activeStorageProvider, setActiveStorageProvider] = useState<StorageProvider>('local');
   const [isOnline, setIsOnline] = useState<boolean>(
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
@@ -127,52 +107,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
     };
   }, [showSettingsMenu]);
 
-  const handleSyncWithServer = async () => {
-    setIsSyncing(true);
-    try {
-      const synced = await syncAllWithServer();
-      const st = await getNextcloudStatus();
-      setNextcloudConfigured(st.configured);
-      setSyncError(
-        synced
-          ? null
-          : 'Sinkronisasi belum tuntas. Periksa antrean atau selesaikan konflik yang terdeteksi.'
-      );
-    } catch (e) {
-      console.warn('[Sync Error]', e);
-      setSyncError(
-        e instanceof Error
-          ? `Server Photo QC tidak dapat dijangkau: ${e.message}`
-          : 'Server Photo QC tidak dapat dijangkau.'
-      );
-    } finally {
-      setIsSyncing(false);
-    }
-  };
-
-  const handleResolveConflict = async (
-    documentId: string,
-    resolution: 'local' | 'server'
-  ) => {
-    setResolvingConflictId(documentId);
-    try {
-      await resolveSyncConflict(documentId, resolution);
-      const synced = await syncAllWithServer();
-      setSyncError(
-        synced
-          ? null
-          : 'Pilihan konflik disimpan, tetapi sebagian antrean masih menunggu sinkronisasi.'
-      );
-    } catch (err) {
-      console.error('[Sync Conflict] Gagal menyimpan pilihan:', err);
-      setSyncError(err instanceof Error ? err.message : 'Gagal menyimpan pilihan konflik.');
-    } finally {
-      setResolvingConflictId(null);
-    }
-  };
-
   useEffect(() => {
-    handleSyncWithServer();
+    getStorageStatus()
+      .then((status) => setActiveStorageProvider(status.activeProvider))
+      .catch((error) => console.error('[Storage] Gagal memuat tujuan aktif:', error));
   }, []);
 
   useEffect(() => {
@@ -209,13 +147,29 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
     setImportingZip(true);
     try {
       const imported = await importDocumentFromZip(file);
-      await enqueueDocUpsert(imported.id);
+      const uploadErrors: string[] = [];
       for (const page of imported.pages) {
         for (const slot of page.slots) {
           if (slot.photoId) {
-            await enqueuePhotoUpsert(slot.photoId, imported.id, page.id, slot.slotIndex);
+            const photo = await db.photos.get(slot.photoId);
+            if (!photo) continue;
+            try {
+              await savePhotoToStorage({
+                document: imported,
+                record: photo,
+                pageId: page.id,
+                slotIndex: slot.slotIndex,
+              });
+            } catch (error) {
+              uploadErrors.push(error instanceof Error ? error.message : String(error));
+            }
           }
         }
+      }
+      if (uploadErrors.length > 0) {
+        alert(
+          `Dokumen berhasil diimpor secara lokal, tetapi ${uploadErrors.length} foto gagal disimpan ke ${activeStorageProvider}. Periksa koneksi/konfigurasi penyimpanan.`
+        );
       }
       onOpenDocument(imported.id);
     } catch (err) {
@@ -237,7 +191,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
         slots: p.slots.map((s) => ({ ...s, photoId: null })),
       })),
     });
-    await enqueueDocUpsert(copy.id);
     onOpenDocument(copy.id);
   };
 
@@ -261,8 +214,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
     ) {
       return;
     }
+    const photoIds = new Set(
+      doc.pages.flatMap((page) =>
+        page.slots.map((slot) => slot.photoId).filter((id): id is string => Boolean(id))
+      )
+    );
+    const deleteErrors: string[] = [];
+    for (const photoId of photoIds) {
+      try {
+        await deleteStoredPhoto(photoId);
+      } catch (error) {
+        deleteErrors.push(error instanceof Error ? error.message : String(error));
+      }
+    }
     await deleteDocumentCascade(doc.id);
-    await enqueueDocDelete(doc.id);
+    if (deleteErrors.length > 0) {
+      alert(
+        `Dokumen dihapus dari perangkat, tetapi ${deleteErrors.length} foto belum terhapus dari penyimpanan terpilih. ${deleteErrors[0]}`
+      );
+    }
   };
 
   const filteredDocs = docs.filter((d) => {
@@ -337,28 +307,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
                       </>
                     ) : (
                       <>
-                        <WifiOff className="w-3 h-3" /> Mode Offline Aktif
+                        <WifiOff className="w-3 h-3" /> Offline • hanya perangkat ini
                       </>
                     )}
                   </span>
-                  {pendingSyncCount > 0 && (
-                    <span
-                      className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold bg-sky-500/20 text-sky-200 border border-sky-400/30"
-                      title="Item menunggu sinkronisasi ke server"
-                    >
-                      Antrean Sync ({pendingSyncCount})
-                    </span>
-                  )}
-                  {syncConflicts.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setShowSyncConflicts(true)}
-                      className="inline-flex items-center gap-1 rounded-full border border-amber-400/40 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-100"
-                    >
-                      <AlertTriangle className="h-3 w-3" />
-                      Konflik ({syncConflicts.length})
-                    </button>
-                  )}
                 </div>
                 <p className="text-xs sm:text-sm text-slate-300 mt-0.5">
                   Dokumentasi Foto CW, CW SF, EL, dan EL SF • Watermark opsional
@@ -367,35 +319,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
             </div>
 
             <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap sm:justify-end">
-              {/* Display Name Pill */}
-              <button
-                type="button"
-                onClick={() => {
-                  const n = prompt('Ubah nama panggilan Anda (untuk kolaborasi lapangan):', userName);
-                  if (n && n.trim()) {
-                    setStoredUserName(n.trim());
-                    setUserName(n.trim());
-                  }
-                }}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/10 border border-white/15 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20 transition sm:w-auto"
-                title="Nama Anda (Klik untuk ubah)"
-              >
-                <User className="w-4 h-4 text-sky-300" />
-                <span className="truncate max-w-[90px] sm:max-w-[140px]">{userName}</span>
-              </button>
-
-              {/* Sync with Server Button */}
-              <button
-                type="button"
-                onClick={handleSyncWithServer}
-                disabled={isSyncing}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white/10 border border-white/15 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 transition sm:w-auto"
-                title="Sinkronkan dengan Server SQLite"
-              >
-                <RefreshCw className={`w-4 h-4 text-emerald-300 ${isSyncing ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">Sync</span>
-              </button>
-
               <div ref={settingsMenuRef} className="relative w-full sm:w-auto">
                 <button
                   type="button"
@@ -426,18 +349,15 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
                       type="button"
                       onClick={() => {
                         setShowSettingsMenu(false);
-                        setShowNextcloudModal(true);
+                        setShowStorageModal(true);
                       }}
                       className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-semibold hover:bg-slate-100"
                     >
                       <Cloud className="w-4 h-4 text-sky-600" />
-                      <span className="flex-1">Nextcloud</span>
-                      <span
-                        className={`h-2 w-2 rounded-full ${
-                          nextcloudConfigured ? 'bg-emerald-500' : 'bg-amber-400'
-                        }`}
-                        aria-label={nextcloudConfigured ? 'Terhubung' : 'Belum terhubung'}
-                      />
+                      <span className="flex-1">Penyimpanan</span>
+                      <span className="text-[10px] font-medium text-slate-500">
+                        {storageProviderLabels[activeStorageProvider]}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -519,17 +439,6 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
 
       {/* Main Content */}
       <main className="max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 flex-1 space-y-5">
-        {(syncError || queueSyncError) && (
-          <div
-            role="status"
-            className="flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
-          >
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>
-              {syncError || `Upload belum berhasil: ${queueSyncError}. Data tetap tersimpan lokal dan akan dicoba ulang.`}
-            </span>
-          </div>
-        )}
         {/* Filter & Search Bar */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
@@ -838,15 +747,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
         />
       )}
 
-      {showNextcloudModal && (
-        <NextcloudModal onClose={() => setShowNextcloudModal(false)} />
-      )}
-      {showSyncConflicts && (
-        <SyncConflictModal
-          conflicts={syncConflicts}
-          resolvingId={resolvingConflictId}
-          onResolve={handleResolveConflict}
-          onClose={() => setShowSyncConflicts(false)}
+      {showStorageModal && (
+        <StorageSettingsModal
+          onClose={() => {
+            setShowStorageModal(false);
+            getStorageStatus()
+              .then((status) => setActiveStorageProvider(status.activeProvider))
+              .catch((error) => console.error('[Storage] Gagal memuat tujuan aktif:', error));
+          }}
         />
       )}
     </div>

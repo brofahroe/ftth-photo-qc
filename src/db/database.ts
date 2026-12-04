@@ -9,9 +9,6 @@ import {
   PhotoRecord,
   QcDocument,
   SiteReferenceItem,
-  SyncBaseline,
-  SyncConflict,
-  SyncOutboxItem,
 } from '../types';
 import { DEFAULT_HEADER, generateId } from '../presets/documentPresets';
 import {
@@ -25,9 +22,6 @@ class PhotoQcDatabase extends Dexie {
   geoCache!: EntityTable<GeoCacheEntry, 'gridKey'>;
   settings!: EntityTable<AppSettings, 'id'>;
   siteReferences!: EntityTable<SiteReferenceItem, 'id'>;
-  syncOutbox!: EntityTable<SyncOutboxItem, 'id'>;
-  syncBaselines!: EntityTable<SyncBaseline, 'documentId'>;
-  syncConflicts!: EntityTable<SyncConflict, 'documentId'>;
 
   constructor() {
     super('FtthPhotoQcDB');
@@ -61,6 +55,13 @@ class PhotoQcDatabase extends Dexie {
       syncOutbox: 'id, kind, documentId, updatedAt',
       syncBaselines: 'documentId',
       syncConflicts: 'documentId',
+    });
+    this.version(5).stores({
+      documents: 'id, docType, updatedAt, createdAt',
+      photos: 'id, documentId, createdAt',
+      geoCache: 'gridKey, updatedAt',
+      settings: 'id',
+      siteReferences: 'id, clusterId, clusterName, fdtId, region, oltName',
     });
   }
 }

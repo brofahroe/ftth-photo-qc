@@ -28,7 +28,7 @@ import {
 } from '../services/pdfGenerator';
 import { PDF_QUALITY_CONFIG } from '../services/watermark';
 import { PdfQualityPreset, PhotoRecord, QcDocument } from '../types';
-import { uploadPdfReportToNextcloud } from '../services/apiSync';
+import { savePdfToStorage } from '../services/storageApi';
 
 interface ExportPdfModalProps {
   doc: QcDocument;
@@ -186,9 +186,11 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
           pageCount: job.pages.length,
         });
 
-        uploadPdfReportToNextcloud(doc.id, res.blob, job.filename).catch((e) =>
-          console.warn('[Nextcloud] Upload Split PDF error:', e)
-        );
+        await savePdfToStorage({
+          document: doc,
+          blob: res.blob,
+          fileName: job.filename,
+        });
       }
 
       setSplitResults(nextResults);
@@ -251,10 +253,11 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
       const pdfUrl = URL.createObjectURL(res.blob);
       setGeneratedPdf({ blob: res.blob, filename: res.filename, url: pdfUrl });
 
-      // Automatically send copy to Nextcloud
-      uploadPdfReportToNextcloud(doc.id, res.blob, res.filename).catch((e) =>
-        console.warn('[Nextcloud] Upload PDF error:', e)
-      );
+      await savePdfToStorage({
+        document: targetDoc,
+        blob: res.blob,
+        fileName: res.filename,
+      });
 
       if (autoDownload) {
         triggerDownload(res.blob, res.filename);

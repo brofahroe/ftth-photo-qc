@@ -44,6 +44,20 @@ export function initDatabase() {
       created_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS storage_settings (
+      setting_key TEXT PRIMARY KEY,
+      setting_value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS stored_files (
+      id TEXT PRIMARY KEY,
+      provider TEXT NOT NULL,
+      storage_path TEXT NOT NULL,
+      file_name TEXT NOT NULL,
+      document_id TEXT,
+      created_at INTEGER NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS photos (
       id TEXT PRIMARY KEY,
       document_id TEXT NOT NULL,

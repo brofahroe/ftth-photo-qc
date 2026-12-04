@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
-  AlertTriangle,
   Archive,
   ArrowDown,
   ArrowLeft,
@@ -22,8 +21,6 @@ import {
   Plus,
   Trash2,
   Upload,
-  User,
-  Users,
 } from 'lucide-react';
 import { DEFAULT_MORA_LOGO, DEFAULT_ZTE_LOGO } from '../assets/defaultLogos';
 import {
@@ -51,27 +48,7 @@ import {
   rotatePhotoRecord,
   updatePhotoWatermark,
 } from '../services/photoManager';
-import {
-  joinDocumentRoom,
-  leaveDocumentRoom,
-  emitLockSlot,
-  emitUnlockSlot,
-  getSocket,
-} from '../services/socketService';
-import {
-  fetchPhotoFromServerAndCache,
-  syncDocumentAndPhotosFromServer,
-  getNextcloudStatus,
-} from '../services/apiSync';
-import {
-  enqueueDocUpsert,
-  enqueuePhotoDelete,
-  enqueuePhotoUpsert,
-  reconcileServerDocument,
-  resolveSyncConflict,
-  syncAllWithServer,
-} from '../services/syncQueue';
-import { getStoredUserName, promptForUserNameIfNeeded, setStoredUserName } from '../services/userService';
+import { deleteStoredPhoto, savePhotoToStorage } from '../services/storageApi';
 import {
   DocumentHeader,
   DocumentPage,
@@ -84,11 +61,10 @@ import { BulkUploadModal } from './BulkUploadModal';
 import { ExportPdfModal } from './ExportPdfModal';
 import { GuidedCameraModal } from './GuidedCameraModal';
 import { HelpGuideModal } from './HelpGuideModal';
-import { NextcloudModal } from './NextcloudModal';
 import { PhotoPreviewModal } from './PhotoPreviewModal';
 import { PhotoSlotCard } from './PhotoSlotCard';
+import { StorageSettingsModal } from './StorageSettingsModal';
 import { SiteReferenceModal } from './SiteReferenceModal';
-import { SyncConflictModal } from './SyncConflictModal';
 import { VendorSettingsModal } from './VendorSettingsModal';
 import { WatermarkEditorModal } from './WatermarkEditorModal';
 
@@ -106,20 +82,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
     () => db.photos.where('documentId').equals(documentId).toArray(),
     [documentId],
     [] as PhotoRecord[]
-  );
-  const pendingSyncItems = useLiveQuery(
-    () => db.syncOutbox.where('documentId').equals(documentId).toArray(),
-    [documentId],
-    []
-  );
-  const pendingSyncCount = pendingSyncItems.length;
-  const queueSyncError = pendingSyncItems.find((item) => item.lastError)?.lastError;
-  const syncConflict = useLiveQuery(
-    async () => {
-      const conflict = await db.syncConflicts.get(documentId);
-      return conflict && !conflict.resolvedAt ? conflict : undefined;
-    },
-    [documentId]
   );
   const dbSites = useLiveQuery(
     () => db.siteReferences.toArray(),
@@ -143,153 +105,18 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   const [showVendorModal, setShowVendorModal] = useState<boolean>(false);
   const [showSiteModal, setShowSiteModal] = useState<boolean>(false);
   const [showHelpModal, setShowHelpModal] = useState<boolean>(false);
-  const [showNextcloudModal, setShowNextcloudModal] = useState<boolean>(false);
-  const [nextcloudConfigured, setNextcloudConfigured] = useState<boolean>(false);
+  const [showStorageModal, setShowStorageModal] = useState<boolean>(false);
   const [cameraModalSlot, setCameraModalSlot] = useState<number | null>(null);
   const [previewSlotIdx, setPreviewSlotIdx] = useState<number | null>(null);
   const [watermarkSlotIdx, setWatermarkSlotIdx] = useState<number | null>(null);
   const [zipExporting, setZipExporting] = useState<boolean>(false);
-  const [showSyncConflict, setShowSyncConflict] = useState<boolean>(false);
-  const [resolvingConflict, setResolvingConflict] = useState<boolean>(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
-
-  // Multi-user & Realtime Collaboration state
-  const [userName, setUserName] = useState<string>(() => promptForUserNameIfNeeded());
-  const [locks, setLocks] = useState<Record<string, string>>({});
-  const [presenceUsers, setPresenceUsers] = useState<string[]>([]);
+  const [storageError, setStorageError] = useState<string | null>(null);
 
   const pageMultiUploadRef = useRef<HTMLInputElement | null>(null);
-  const docSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     ensureSiteReferencesSeeded();
   }, []);
-
-  // Flush any pending debounced document edit if leaving this view
-  useEffect(() => {
-    return () => {
-      if (docSyncTimerRef.current) {
-        clearTimeout(docSyncTimerRef.current);
-        docSyncTimerRef.current = null;
-        void enqueueDocUpsert(documentId);
-      }
-    };
-  }, [documentId]);
-
-  const scheduleDocSync = (debounceMs = 0) => {
-    if (docSyncTimerRef.current) {
-      clearTimeout(docSyncTimerRef.current);
-      docSyncTimerRef.current = null;
-    }
-    if (debounceMs <= 0) {
-      void enqueueDocUpsert(documentId);
-      return;
-    }
-    docSyncTimerRef.current = setTimeout(() => {
-      docSyncTimerRef.current = null;
-      void enqueueDocUpsert(documentId);
-    }, debounceMs);
-  };
-
-  // Join Document Room & listen for Socket.io Realtime Collaboration
-  useEffect(() => {
-    if (!documentId) return;
-    const name = getStoredUserName() || promptForUserNameIfNeeded();
-    setUserName(name);
-    joinDocumentRoom(documentId, name);
-
-    // Initial sync of full document & all its photos from server
-    syncDocumentAndPhotosFromServer(documentId).catch(console.error);
-
-    const s = getSocket();
-
-    const handleReconnect = () => {
-      joinDocumentRoom(documentId, name);
-      syncDocumentAndPhotosFromServer(documentId).catch(console.error);
-    };
-
-    const handleInitialLocks = (initial: Record<string, string>) => {
-      setLocks(initial || {});
-    };
-
-    const handleSlotLocked = ({ pageId, slotIndex, userName: lockedBy }: any) => {
-      setLocks((prev) => ({ ...prev, [`${pageId}:${slotIndex}`]: lockedBy }));
-    };
-
-    const handleSlotUnlocked = ({ pageId, slotIndex }: any) => {
-      setLocks((prev) => {
-        const next = { ...prev };
-        delete next[`${pageId}:${slotIndex}`];
-        return next;
-      });
-    };
-
-    const handleSlotUpdated = async ({ pageId, slotIndex, photoRecord, userName: author }: any) => {
-      console.log(`[Realtime] Received slot update for ${pageId}:${slotIndex} by ${author}`, photoRecord);
-      if (photoRecord?.id) {
-        const pendingPhoto = await db.syncOutbox.get(`photo_upsert:${photoRecord.id}`);
-        if (!pendingPhoto) {
-          await fetchPhotoFromServerAndCache(photoRecord.id, documentId, photoRecord);
-        }
-      }
-      const pendingDoc = await db.syncOutbox.get(`doc_upsert:${documentId}`);
-      if (pendingDoc) return;
-
-      const curr = await db.documents.get(documentId);
-      if (!curr) return;
-      const nextPages = curr.pages.map((p) =>
-        p.id === pageId
-          ? {
-              ...p,
-              slots: p.slots.map((s) =>
-                s.slotIndex === slotIndex ? { ...s, photoId: photoRecord ? photoRecord.id : null } : s
-              ),
-            }
-          : p
-      );
-      await db.documents.put({ ...curr, pages: nextPages });
-    };
-
-    const handleDocumentUpdated = async ({ document: updatedDoc }: any) => {
-      if (!updatedDoc?.id) return;
-      await reconcileServerDocument(updatedDoc);
-    };
-
-    const handleDocumentDeleted = ({ id }: { id?: string }) => {
-      if (id === documentId) {
-        onBack();
-      }
-    };
-
-    const handlePresenceList = (users: string[]) => {
-      setPresenceUsers(users || []);
-    };
-
-    s.on('connect', handleReconnect);
-    s.on('initial_locks', handleInitialLocks);
-    s.on('slot_locked', handleSlotLocked);
-    s.on('slot_unlocked', handleSlotUnlocked);
-    s.on('slot_updated', handleSlotUpdated);
-    s.on('document_updated', handleDocumentUpdated);
-    s.on('document_deleted', handleDocumentDeleted);
-    s.on('presence_list', handlePresenceList);
-
-    getNextcloudStatus()
-      .then((st) => setNextcloudConfigured(st.configured))
-      .catch(() => {});
-
-    return () => {
-      s.off('connect', handleReconnect);
-      s.off('initial_locks', handleInitialLocks);
-      s.off('slot_locked', handleSlotLocked);
-      s.off('slot_unlocked', handleSlotUnlocked);
-      s.off('slot_updated', handleSlotUpdated);
-      s.off('document_updated', handleDocumentUpdated);
-      s.off('document_deleted', handleDocumentDeleted);
-      s.off('presence_list', handlePresenceList);
-      leaveDocumentRoom();
-    };
-  }, [documentId, userName, onBack]);
 
   useEffect(() => {
     setSwapSourceSlot(null);
@@ -311,12 +138,39 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   const safePageIdx = Math.min(activePageIdx, Math.max(0, doc.pages.length - 1));
   const activePage: DocumentPage | undefined = doc.pages[safePageIdx];
 
+  const persistPhoto = async (
+    record: PhotoRecord,
+    pageId?: string,
+    slotIndex?: number
+  ): Promise<void> => {
+    try {
+      await savePhotoToStorage({ document: doc, record, pageId, slotIndex });
+      setStorageError(null);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Foto gagal disimpan ke tujuan terpilih.';
+      setStorageError(`Gagal menyimpan foto ke tujuan terpilih. Salinan perangkat tetap ada: ${message}`);
+      console.error('[Storage] Gagal menyimpan foto:', error);
+    }
+  };
+
+  const removePersistedPhoto = async (photoId: string): Promise<void> => {
+    try {
+      await deleteStoredPhoto(photoId);
+      setStorageError(null);
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Foto gagal dihapus dari tujuan terpilih.';
+      setStorageError(`Foto di perangkat dihapus, tetapi salinan pada tujuan terpilih belum terhapus: ${message}`);
+      console.error('[Storage] Gagal menghapus foto:', error);
+    }
+  };
+
   const handlePatchHeader = async (patch: Partial<DocumentHeader>) => {
     await updateDocument(doc.id, (curr) => ({
       ...curr,
       header: { ...curr.header, ...patch },
     }));
-    scheduleDocSync(400);
   };
 
   const handleUpdateTitle = async (newTitle: string) => {
@@ -324,7 +178,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       ...curr,
       title: newTitle,
     }));
-    scheduleDocSync(400);
   };
 
   const handleToggleDefaultWatermark = async () => {
@@ -332,7 +185,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       ...curr,
       defaultWatermarkOnUpload: !curr.defaultWatermarkOnUpload,
     }));
-    scheduleDocSync(0);
   };
 
   const handleAddPages = async (newPages: DocumentPage[]) => {
@@ -343,7 +195,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       pages: [...curr.pages, ...newPages],
     }));
     setActivePageIdx(prevCount);
-    scheduleDocSync(0);
   };
 
   const handleMovePage = async (idx: number, direction: -1 | 1) => {
@@ -356,7 +207,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       return { ...curr, pages: arr };
     });
     setActivePageIdx(targetIdx);
-    scheduleDocSync(0);
   };
 
   const handleDuplicatePage = async (idx: number) => {
@@ -373,7 +223,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       return { ...curr, pages: arr };
     });
     setActivePageIdx(idx + 1);
-    scheduleDocSync(0);
   };
 
   const handleDeletePage = async (idx: number) => {
@@ -393,13 +242,12 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       ...curr,
       pages: curr.pages.filter((_, i) => i !== idx),
     }));
-    scheduleDocSync(0);
 
     for (const pid of removedPhotoIds) {
       await deletePhotoIfUnreferenced(doc.id, pid);
       const stillExists = await db.photos.get(pid);
       if (!stillExists) {
-        await enqueuePhotoDelete(pid, doc.id);
+        await removePersistedPhoto(pid);
       }
     }
 
@@ -416,7 +264,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       ...curr,
       pages: curr.pages.map((p) => (p.id === pageId ? { ...p, ...patch } : p)),
     }));
-    scheduleDocSync(400);
   };
 
   const handleChangeSlotDescription = async (slotIndex: number, newDesc: string) => {
@@ -435,7 +282,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
           : p
       ),
     }));
-    scheduleDocSync(400);
   };
 
   const markSlotBusy = (pageId: string, slotIdx: number, isBusy: boolean) => {
@@ -476,16 +322,13 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
         ),
       }));
 
-      // Multi-user Realtime Broadcast & Nextcloud Sync (with offline auto-retry)
-      await enqueueDocUpsert(doc.id);
-      await enqueuePhotoUpsert(record.id, doc.id, pageId, slotIndex);
-      emitUnlockSlot(doc.id, pageId, slotIndex);
+      await persistPhoto(record, pageId, slotIndex);
 
       if (oldPhotoId) {
         await deletePhotoIfUnreferenced(doc.id, oldPhotoId);
         const stillExists = await db.photos.get(oldPhotoId);
         if (!stillExists) {
-          await enqueuePhotoDelete(oldPhotoId, doc.id);
+          await removePersistedPhoto(oldPhotoId);
         }
       }
     } finally {
@@ -558,15 +401,13 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
           ),
         }));
 
-        // Multi-user Realtime Broadcast & Nextcloud Sync (with offline auto-retry)
-        await enqueueDocUpsert(doc.id);
-        await enqueuePhotoUpsert(record.id, doc.id, pageId, slotIdx);
+        await persistPhoto(record, pageId, slotIdx);
 
         if (oldPhotoId) {
           await deletePhotoIfUnreferenced(doc.id, oldPhotoId);
           const stillExists = await db.photos.get(oldPhotoId);
           if (!stillExists) {
-            await enqueuePhotoDelete(oldPhotoId, doc.id);
+            await removePersistedPhoto(oldPhotoId);
           }
         }
         markSlotBusy(pageId, slotIdx, false);
@@ -593,7 +434,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       }),
     }));
     setSwapSourceSlot(null);
-    scheduleDocSync(0);
   };
 
   const handleTapSwap = (slotIdx: number) => {
@@ -614,7 +454,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
     try {
       const updated = await rotatePhotoRecord(pid);
       if (updated) {
-        await enqueuePhotoUpsert(updated.id, doc.id, activePage.id, slotIdx);
+        await persistPhoto(updated, activePage.id, slotIdx);
       }
     } finally {
       markSlotBusy(activePage.id, slotIdx, false);
@@ -641,12 +481,9 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       ),
     }));
     await deletePhotoIfUnreferenced(doc.id, oldPhotoId);
-
-    // Sync deletion to server, other clients & Nextcloud
-    await enqueueDocUpsert(doc.id);
     const stillExists = await db.photos.get(oldPhotoId);
     if (!stillExists) {
-      await enqueuePhotoDelete(oldPhotoId, doc.id);
+      await removePersistedPhoto(oldPhotoId);
     }
   };
 
@@ -670,23 +507,17 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   const openGuidedCameraForPage = () => {
     if (!activePage) return;
     const firstEmpty = activePage.slots.find(
-      (s) => !s.photoId && !locks[`${activePage.id}:${s.slotIndex}`]
+      (s) => !s.photoId
     );
     const targetIdx = firstEmpty ? firstEmpty.slotIndex : 0;
     handleOpenGuidedCameraAtSlot(targetIdx);
   };
 
   const handleOpenGuidedCameraAtSlot = (idx: number) => {
-    if (activePage) {
-      emitLockSlot(doc.id, activePage.id, idx, userName);
-    }
     setCameraModalSlot(idx);
   };
 
   const handleCloseGuidedCamera = () => {
-    if (activePage && cameraModalSlot !== null) {
-      emitUnlockSlot(doc.id, activePage.id, cameraModalSlot);
-    }
     setCameraModalSlot(null);
   };
 
@@ -748,67 +579,14 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
           </div>
 
           <div className="grid w-full grid-cols-3 items-center gap-1.5 sm:gap-2 lg:flex lg:w-auto lg:shrink-0">
-            {/* User Display Name */}
             <button
               type="button"
-              onClick={() => {
-                const nextName = window.prompt('Ubah nama panggilan Anda (untuk kolaborasi tim):', userName);
-                if (nextName && nextName.trim()) {
-                  setStoredUserName(nextName.trim());
-                  setUserName(nextName.trim());
-                }
-              }}
-              title="Nama Anda (Klik untuk ubah)"
-              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 lg:w-auto"
-            >
-              <User className="w-3.5 h-3.5 text-blue-600" />
-              <span className="truncate max-w-[70px] sm:max-w-[120px]">{userName}</span>
-            </button>
-
-            {/* Online Presence Pill */}
-            {presenceUsers.length > 1 && (
-              <div
-                className="hidden w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-50 border border-emerald-200 px-2.5 py-2 text-xs font-semibold text-emerald-800 sm:inline-flex lg:w-auto"
-                title={`Teknisi aktif di task ini: ${presenceUsers.join(', ')}`}
-              >
-                <Users className="w-3.5 h-3.5 text-emerald-600" />
-                <span>{presenceUsers.length} Online</span>
-              </div>
-            )}
-
-            {/* Pending Sync Outbox Pill */}
-            {pendingSyncCount > 0 && (
-              <div
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-amber-50 border border-amber-200 px-2.5 py-2 text-xs font-semibold text-amber-800 lg:w-auto"
-                title="Perubahan/foto sedang disinkronkan ke server & Nextcloud"
-              >
-                <span>Sync ({pendingSyncCount})</span>
-              </div>
-            )}
-            {syncConflict && (
-              <button
-                type="button"
-                onClick={() => setShowSyncConflict(true)}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-2.5 py-2 text-xs font-semibold text-rose-800 lg:w-auto"
-              >
-                <AlertTriangle className="h-3.5 w-3.5" />
-                Konflik perlu dipilih
-              </button>
-            )}
-
-            {/* Nextcloud Button */}
-            <button
-              type="button"
-              onClick={() => setShowNextcloudModal(true)}
-              className={`inline-flex w-full items-center justify-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold transition lg:w-auto ${
-                nextcloudConfigured
-                  ? 'border-sky-300 bg-sky-50 text-sky-800 hover:bg-sky-100'
-                  : 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100'
-              }`}
-              title="Status Integrasi Nextcloud"
+              onClick={() => setShowStorageModal(true)}
+              className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-300 bg-sky-50 px-2.5 py-2 text-xs font-semibold text-sky-800 transition hover:bg-sky-100 lg:w-auto"
+              title="Pilih tujuan penyimpanan"
             >
               <Cloud className="w-3.5 h-3.5 text-sky-600" />
-              <span className="hidden md:inline">Nextcloud</span>
+              <span className="hidden md:inline">Penyimpanan</span>
             </button>
 
             <button
@@ -1345,7 +1123,6 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
                       isSwapSource={swapSourceSlot === slot.slotIndex}
                       isSwapModeActive={swapSourceSlot !== null}
                       busy={isBusy}
-                      lockedBy={locks[`${activePage.id}:${slot.slotIndex}`]}
                       onOpenCameraAtSlot={handleOpenGuidedCameraAtSlot}
                       onUploadFilesAtSlot={(idx, files) =>
                         handleUploadFilesToPage(idx, files)
@@ -1367,37 +1144,13 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
       </div>
 
       {/* Modals */}
-      {(syncError || queueSyncError) && (
+      {storageError && (
         <div
           role="status"
           className="fixed bottom-4 left-1/2 z-[55] -translate-x-1/2 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900 shadow-lg"
         >
-          {syncError ||
-            `Upload belum berhasil: ${queueSyncError}. Data tetap tersimpan lokal dan akan dicoba ulang.`}
+          {storageError}
         </div>
-      )}
-      {showSyncConflict && syncConflict && (
-        <SyncConflictModal
-          conflicts={[syncConflict]}
-          resolvingId={resolvingConflict ? documentId : null}
-          onResolve={async (id, resolution) => {
-            setResolvingConflict(true);
-            try {
-              await resolveSyncConflict(id, resolution);
-              const synced = await syncAllWithServer();
-              setSyncError(
-                synced
-                  ? null
-                  : 'Pilihan disimpan, tetapi sebagian antrean masih menunggu sinkronisasi.'
-              );
-            } catch (err) {
-              setSyncError(err instanceof Error ? err.message : 'Gagal menyimpan pilihan konflik.');
-            } finally {
-              setResolvingConflict(false);
-            }
-          }}
-          onClose={() => setShowSyncConflict(false)}
-        />
       )}
       {showAddPage && (
         <AddPageModal
@@ -1440,11 +1193,11 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
             }));
             setActivePageIdx(lastIdx);
 
-            await enqueueDocUpsert(doc.id);
             for (const p of updatedPages) {
               for (const s of p.slots) {
                 if (s.photoId && !prevPhotoIds.has(s.photoId)) {
-                  await enqueuePhotoUpsert(s.photoId, doc.id, p.id, s.slotIndex);
+                  const record = await db.photos.get(s.photoId);
+                  if (record) await persistPhoto(record, p.id, s.slotIndex);
                 }
               }
             }
@@ -1488,8 +1241,8 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
         <HelpGuideModal onClose={() => setShowHelpModal(false)} />
       )}
 
-      {showNextcloudModal && (
-        <NextcloudModal onClose={() => setShowNextcloudModal(false)} />
+      {showStorageModal && (
+        <StorageSettingsModal onClose={() => setShowStorageModal(false)} />
       )}
 
       {cameraModalSlot !== null && activePage && (
@@ -1527,7 +1280,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
           onSaveSingle={async (wmEnabled, wmData) => {
             const updated = await updatePhotoWatermark(watermarkRecord.id, wmEnabled, wmData);
             if (updated) {
-              await enqueuePhotoUpsert(updated.id, doc.id, activePage.id, watermarkSlot.slotIndex);
+              await persistPhoto(updated, activePage.id, watermarkSlot.slotIndex);
             }
           }}
           onSaveAllInPage={async (wmEnabled, wmData, syncTimestamp) => {
@@ -1546,7 +1299,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
               };
               const updated = await updatePhotoWatermark(existing.id, wmEnabled, mergedWm);
               if (updated) {
-                await enqueuePhotoUpsert(updated.id, doc.id, activePage.id, s.slotIndex);
+                await persistPhoto(updated, activePage.id, s.slotIndex);
               }
             }
           }}

@@ -24,7 +24,6 @@ import {
   db,
   ensureSiteReferencesSeeded,
 } from '../db/database';
-import { enqueueDocUpsert } from '../services/syncQueue';
 import {
   DocumentPage,
   DocumentType,
@@ -240,9 +239,6 @@ export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({
         },
         initialPages,
       });
-
-      // Sync to SQLite Server & Nextcloud workspace (with offline auto-retry)
-      await enqueueDocUpsert(created.id);
 
       onCreated(created);
     } finally {

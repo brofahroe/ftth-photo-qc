@@ -24,8 +24,6 @@
     "multer": "^2.5.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "socket.io": "^4.8.4",
-    "socket.io-client": "^4.8.4",
     "tsx": "^4.23.15",
     "webdav": "^5.11.0"
   },
