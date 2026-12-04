@@ -14,6 +14,7 @@ import {
   FileText,
   FolderInput,
   HelpCircle,
+  LogOut,
   Search,
   Smartphone,
   Trash2,
@@ -52,6 +53,7 @@ interface BeforeInstallPromptEvent extends Event {
 
 interface DashboardProps {
   onOpenDocument: (docId: string) => void;
+  onLogout?: () => void;
 }
 
 const storageProviderLabels: Record<StorageProvider, string> = {
@@ -61,7 +63,7 @@ const storageProviderLabels: Record<StorageProvider, string> = {
   webdav: 'WebDAV',
 };
 
-export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
+export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument, onLogout }) => {
   const docs = useLiveQuery(
     () => db.documents.orderBy('updatedAt').reverse().toArray(),
     [],
@@ -381,6 +383,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
                       <Building2 className="w-4 h-4 text-slate-600" />
                       <span>Logo & Proyek</span>
                     </button>
+                    {onLogout && (
+                      <button
+                        type="button"
+                        onClick={onLogout}
+                        className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-semibold text-red-700 hover:bg-red-50"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        <span>Keluar</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

@@ -1,4 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { Camera as NativeCamera, CameraErrorCode } from '@capacitor/camera';
+import { Geolocation } from '@capacitor/geolocation';
 import {
   Camera,
   CheckCircle2,
@@ -10,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  ensureNativeLocationPermission,
   formatWatermarkCoords,
   formatWatermarkTimestamp,
   reverseGeocodeAddress,
@@ -69,43 +73,103 @@ export const GuidedCameraModal: React.FC<GuidedCameraModalProps> = ({
 
   // Watch GPS continuously for sharp accuracy at the pole
   useEffect(() => {
-    if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsStatus('denied');
-      return;
-    }
+    let cancelled = false;
+    let browserWatchId: number | null = null;
+    let nativeWatchId: string | null = null;
 
-    const watchId = navigator.geolocation.watchPosition(
-      async (pos) => {
-        const lat = pos.coords.latitude;
-        const lon = pos.coords.longitude;
-        setGpsCoords({ lat, lon, accuracy: pos.coords.accuracy });
-        setGpsStatus('ready');
+    const updatePosition = async (lat: number, lon: number, accuracy: number) => {
+      setGpsCoords({ lat, lon, accuracy });
+      setGpsStatus('ready');
 
-        const prev = lastGeocodedRef.current;
-        const movedEnough =
-          !prev ||
-          Math.abs(prev.lat - lat) > 0.00035 ||
-          Math.abs(prev.lon - lon) > 0.00035;
+      const prev = lastGeocodedRef.current;
+      const movedEnough =
+        !prev ||
+        Math.abs(prev.lat - lat) > 0.00035 ||
+        Math.abs(prev.lon - lon) > 0.00035;
 
-        if (movedEnough) {
-          lastGeocodedRef.current = { lat, lon };
-          const lines = await reverseGeocodeAddress(lat, lon);
-          if (lines.length > 0) {
-            setAddressLines(lines);
-          }
+      if (movedEnough) {
+        lastGeocodedRef.current = { lat, lon };
+        const lines = await reverseGeocodeAddress(lat, lon);
+        if (!cancelled && lines.length > 0) {
+          setAddressLines(lines);
         }
-      },
-      () => {
-        setGpsStatus((prev) => (prev === 'ready' ? 'ready' : 'denied'));
-      },
-      {
-        enableHighAccuracy: true,
-        maximumAge: 8000,
-        timeout: 15000,
       }
-    );
+    };
 
-    return () => navigator.geolocation.clearWatch(watchId);
+    const startWatching = async () => {
+      if (Capacitor.isNativePlatform()) {
+        try {
+          await ensureNativeLocationPermission();
+          if (cancelled) return;
+          const watchId = await Geolocation.watchPosition(
+            {
+              enableHighAccuracy: true,
+              maximumAge: 8000,
+              timeout: 15000,
+            },
+            (position, error) => {
+              if (error || !position) {
+                setGpsStatus((prev) => (prev === 'ready' ? 'ready' : 'denied'));
+                return;
+              }
+              void updatePosition(
+                position.coords.latitude,
+                position.coords.longitude,
+                position.coords.accuracy
+              );
+            }
+          );
+          if (cancelled) {
+            await Geolocation.clearWatch({ id: watchId });
+          } else {
+            nativeWatchId = watchId;
+          }
+        } catch {
+          if (!cancelled) setGpsStatus('denied');
+        }
+        return;
+      }
+
+      if (typeof navigator === 'undefined' || !navigator.geolocation) {
+        setGpsStatus('denied');
+        return;
+      }
+
+      browserWatchId = navigator.geolocation.watchPosition(
+        (position) => {
+          void updatePosition(
+            position.coords.latitude,
+            position.coords.longitude,
+            position.coords.accuracy
+          );
+        },
+        () => {
+          setGpsStatus((prev) => (prev === 'ready' ? 'ready' : 'denied'));
+        },
+        {
+          enableHighAccuracy: true,
+          maximumAge: 8000,
+          timeout: 15000,
+        }
+      );
+    };
+
+    void startWatching();
+    return () => {
+      cancelled = true;
+      if (
+        browserWatchId !== null &&
+        typeof navigator !== 'undefined' &&
+        navigator.geolocation
+      ) {
+        navigator.geolocation.clearWatch(browserWatchId);
+      }
+      if (nativeWatchId) {
+        void Geolocation.clearWatch({ id: nativeWatchId }).catch((error) => {
+          console.error('Gagal menghentikan pemantauan lokasi Android.', error);
+        });
+      }
+    };
   }, []);
 
   // Start WebRTC camera stream
@@ -226,6 +290,56 @@ export const GuidedCameraModal: React.FC<GuidedCameraModalProps> = ({
     }
   };
 
+  const openNativeCamera = async () => {
+    if (!Capacitor.isNativePlatform()) {
+      nativeCameraInputRef.current?.click();
+      return;
+    }
+
+    setCapturing(true);
+    try {
+      const currentPermissions = await NativeCamera.checkPermissions();
+      const cameraPermissions =
+        currentPermissions.camera === 'granted'
+          ? currentPermissions
+          : await NativeCamera.requestPermissions({ permissions: ['camera'] });
+      if (cameraPermissions.camera !== 'granted') {
+        throw new Error('Izin kamera belum diberikan.');
+      }
+
+      const photo = await NativeCamera.takePhoto({
+        quality: 92,
+        correctOrientation: true,
+        saveToGallery: false,
+        includeMetadata: true,
+      });
+      if (!photo.webPath) {
+        throw new Error('Kamera Android tidak memberikan file foto yang dapat dibaca.');
+      }
+      const response = await fetch(photo.webPath);
+      if (!response.ok) {
+        throw new Error(`Foto kamera tidak dapat dibaca (HTTP ${response.status}).`);
+      }
+
+      const currentIdx = activeSlotIdx;
+      await onCaptureSlot(currentIdx, await response.blob(), buildCurrentWatermark());
+      advanceToNextSlot(currentIdx);
+    } catch (error) {
+      const isCancelled =
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === CameraErrorCode.TakePhotoCancelled;
+      if (!isCancelled) {
+        setCameraError(
+          error instanceof Error ? error.message : 'Gagal mengambil foto dengan kamera Android.'
+        );
+      }
+    } finally {
+      setCapturing(false);
+    }
+  };
+
   const activeSlot = page.slots[activeSlotIdx] || page.slots[0];
   const filledCount = page.slots.filter((s) => Boolean(s.photoId)).length;
   const pageTitle = page.mergeMiddleHeader
@@ -319,7 +433,7 @@ export const GuidedCameraModal: React.FC<GuidedCameraModalProps> = ({
             <p className="text-xs text-slate-300 leading-relaxed">{cameraError}</p>
             <button
               type="button"
-              onClick={() => nativeCameraInputRef.current?.click()}
+              onClick={openNativeCamera}
               className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-3 text-sm font-bold text-white shadow-lg"
             >
               <Camera className="w-5 h-5" />
@@ -374,7 +488,7 @@ export const GuidedCameraModal: React.FC<GuidedCameraModalProps> = ({
       <div className="bg-slate-950 px-6 py-4 flex items-center justify-between">
         <button
           type="button"
-          onClick={() => nativeCameraInputRef.current?.click()}
+          onClick={openNativeCamera}
           className="flex flex-col items-center gap-1 text-[11px] text-slate-300 hover:text-white"
         >
           <div className="rounded-full bg-white/10 p-2.5">

@@ -1,3 +1,5 @@
+import { Capacitor } from '@capacitor/core';
+import { Geolocation } from '@capacitor/geolocation';
 import { db } from '../db/database';
 import { WatermarkData } from '../types';
 
@@ -230,8 +232,41 @@ export interface GpsPositionResult {
   accuracy: number;
 }
 
+export async function ensureNativeLocationPermission(): Promise<void> {
+  const current = await Geolocation.checkPermissions();
+  if (current.location === 'granted') return;
+
+  const requested = await Geolocation.requestPermissions({
+    permissions: ['location'],
+  });
+  if (requested.location !== 'granted') {
+    throw new Error('Izin lokasi belum diberikan.');
+  }
+}
+
 export function getCurrentGpsPosition(timeoutMs = 10000): Promise<GpsPositionResult> {
   return new Promise((resolve, reject) => {
+    if (Capacitor.isNativePlatform()) {
+      void (async () => {
+        try {
+          await ensureNativeLocationPermission();
+          const pos = await Geolocation.getCurrentPosition({
+            enableHighAccuracy: true,
+            timeout: timeoutMs,
+            maximumAge: 15000,
+          });
+          resolve({
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            accuracy: pos.coords.accuracy,
+          });
+        } catch (error) {
+          reject(error);
+        }
+      })();
+      return;
+    }
+
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       reject(new Error('Browser ini tidak mendukung Geolocation GPS.'));
       return;

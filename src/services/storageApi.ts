@@ -1,5 +1,6 @@
 import { PhotoRecord, QcDocument } from '../types';
-import { getApiBaseUrl } from './serverUrl';
+import { getApiBaseUrl, shouldRequireApiLogin } from './serverUrl';
+import { getApiToken, notifyApiAuthRequired } from './apiAuth';
 
 export type StorageProvider = 'local' | 'nextcloud' | 'google_drive' | 'webdav';
 
@@ -16,7 +17,14 @@ export interface StorageStatus {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${getApiBaseUrl()}${path}`, init);
+  const token = getApiToken();
+  if (shouldRequireApiLogin() && !token) {
+    throw new Error('Login API diperlukan untuk menggunakan penyimpanan cloud.');
+  }
+  const headers = new Headers(init?.headers);
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  const response = await fetch(`${getApiBaseUrl()}${path}`, { ...init, headers });
+  if (response.status === 401) notifyApiAuthRequired();
   const data = (await response.json().catch(() => ({}))) as T & {
     error?: string;
     message?: string;

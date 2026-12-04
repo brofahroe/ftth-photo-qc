@@ -46,6 +46,7 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks: {
+          'capacitor-native': ['@capacitor/core', '@capacitor/camera', '@capacitor/geolocation'],
           'react-vendor': ['react', 'react-dom'],
           'pdf-engine': ['jspdf'],
           'storage-zip': ['dexie', 'dexie-react-hooks', 'jszip', 'exifr']

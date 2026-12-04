@@ -8,10 +8,19 @@
     "dev": "vite",
     "server": "tsx server/index.ts",
     "start": "tsx server/index.ts",
+    "test:server": "tsx --test server/auth.test.ts",
     "build": "tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "android:assets": "capacitor-assets generate --android --assetPath assets --iconBackgroundColor \"#0f172a\" --splashBackgroundColor \"#f8fafc\"",
+    "android:sync": "npm run build && cap sync android",
+    "android:open": "cap open android",
+    "android:debug": "npm run android:sync && cd android && .\\gradlew.bat assembleDebug"
   },
   "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/camera": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/geolocation": "^9.0.0",
     "cors": "^2.8.6",
     "dexie": "^4.0.11",
     "dexie-react-hooks": "^1.1.7",
@@ -28,6 +37,8 @@
     "webdav": "^5.11.0"
   },
   "devDependencies": {
+    "@capacitor/assets": "^4.0.0",
+    "@capacitor/cli": "^9.0.0",
     "@tailwindcss/vite": "^4.0.9",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",

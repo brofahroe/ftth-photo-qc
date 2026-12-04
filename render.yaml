@@ -1,15 +1,29 @@
 services:
   - type: web
     name: ftth-photo-qc-backend
-    env: node
+    runtime: node
+    region: singapore
     plan: free
-    buildCommand: npm install
+    buildCommand: npm ci --include=dev && npm run build
     startCommand: npm run server
+    healthCheckPath: /api/health
     envVars:
-      - key: PORT
-        value: 10000
-      - key: CORS_ORIGIN
-        value: "*"
+      - key: NODE_VERSION
+        value: 24
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: CORS_ORIGINS
+        value: https://fotoqc.gciconnect.my.id,https://localhost,http://localhost:5173
+      - key: VITE_API_AUTH_ENABLED
+        value: "true"
+      - key: STORAGE_PROVIDER
+        value: nextcloud
+      - key: API_USERNAME
+        sync: false
+      - key: API_PASSWORD
+        sync: false
       - key: NEXTCLOUD_URL
         value: https://drive.gciconnect.my.id
       - key: NEXTCLOUD_USER

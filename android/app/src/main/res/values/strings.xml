@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FTTH Photo QC</string>
+    <string name="title_activity_main">FTTH Photo QC</string>
+    <string name="package_name">com.brofahroe.ftthphotoqc</string>
+    <string name="custom_url_scheme">com.brofahroe.ftthphotoqc</string>
+</resources>
