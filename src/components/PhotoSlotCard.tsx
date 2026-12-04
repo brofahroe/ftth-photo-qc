@@ -316,7 +316,7 @@ export const PhotoSlotCard: React.FC<PhotoSlotCardProps> = ({
         }`}
       >
         <span className="text-[11px] font-bold text-slate-700 shrink-0 select-none">
-          {descriptionPrefix}
+          {slot.descriptionPrefix ?? descriptionPrefix}
         </span>
         <input
           type="text"

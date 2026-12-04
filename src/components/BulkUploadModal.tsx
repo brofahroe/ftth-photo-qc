@@ -47,6 +47,8 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
         ? 'EL_OUTPUT_SPLITTER'
       : docType === 'EL'
         ? 'EL_OPM_FAT'
+        : docType === 'PL'
+          ? 'PL_PUNCHLIST'
         : 'IMPLE_STANDARD'
   );
   const [codePrefix, setCodePrefix] = useState<string>(
@@ -127,7 +129,9 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
       while (fileCursor < files.length) {
         const paddedNo = String(seqCounter).padStart(2, '0');
         const generatedCode =
-          docType === 'CW_SF' && newPagePreset === 'CW_SF_POLE'
+          docType === 'PL'
+            ? pages.find((page) => page.preset === 'PL_PUNCHLIST')?.headerBottomText || 'CW FDT 1'
+            : docType === 'CW_SF' && newPagePreset === 'CW_SF_POLE'
             ? `${codePrefix}${seqCounter}`
             : docType === 'EL_SF'
               ? codePrefix.trim() || getElectricalFdtCode(pages) || 'BLA-CPU-D41'
@@ -273,7 +277,7 @@ export const BulkUploadModal: React.FC<BulkUploadModalProps> = ({
             <span>Isi kotak kosong pada halaman saat ini terlebih dahulu sebelum buat halaman baru</span>
           </label>
 
-          {docType !== 'IMPLE' && (
+          {docType !== 'IMPLE' && docType !== 'PL' && (
             <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 border border-slate-200 p-3">
               <div className="col-span-2">
                 <label className="block text-xs font-medium text-slate-700 mb-1">

@@ -11,6 +11,7 @@ interface AddPageModalProps {
   existingPagesCount: number;
   defaultFdtCode?: string;
   defaultSplitterNumber?: number;
+  defaultPunchlistCategory?: string;
   clusterId?: string;
   clusterName?: string;
   onAddPages: (pages: DocumentPage[]) => void;
@@ -22,6 +23,7 @@ export const AddPageModal: React.FC<AddPageModalProps> = ({
   existingPagesCount,
   defaultFdtCode = 'BLA-CPU-D05',
   defaultSplitterNumber = 1,
+  defaultPunchlistCategory = 'CW FDT 1',
   clusterId,
   clusterName,
   onAddPages,
@@ -58,6 +60,8 @@ export const AddPageModal: React.FC<AddPageModalProps> = ({
         ? 'EL_OUTPUT_SPLITTER'
       : docType === 'EL'
         ? 'EL_OPM_FAT'
+        : docType === 'PL'
+          ? 'PL_PUNCHLIST'
         : 'IMPLE_STANDARD';
 
   const [preset, setPreset] = useState<PagePresetType>(defaultPreset);
@@ -80,6 +84,7 @@ export const AddPageModal: React.FC<AddPageModalProps> = ({
   );
   const [customWavelength, setCustomWavelength] = useState<string>('1490nm');
   const [implePageCount, setImplePageCount] = useState<number>(1);
+  const [punchlistPageCount, setPunchlistPageCount] = useState<number>(1);
 
   const handlePresetChange = (next: PagePresetType) => {
     setPreset(next);
@@ -104,6 +109,21 @@ export const AddPageModal: React.FC<AddPageModalProps> = ({
       const count = Math.min(30, Math.max(1, implePageCount));
       for (let i = 0; i < count; i++) {
         newPages.push(createDocumentPage({ preset: 'IMPLE_STANDARD' }));
+      }
+      onAddPages(newPages);
+      onClose();
+      return;
+    }
+
+    if (docType === 'PL') {
+      const count = Math.min(30, Math.max(1, punchlistPageCount));
+      for (let i = 0; i < count; i++) {
+        newPages.push(
+          createDocumentPage({
+            preset: 'PL_PUNCHLIST',
+            deviceCode: defaultPunchlistCategory,
+          })
+        );
       }
       onAddPages(newPages);
       onClose();
@@ -502,6 +522,22 @@ export const AddPageModal: React.FC<AddPageModalProps> = ({
                 Berisi masing-masing 2 kotak untuk Digging Pole, Instal Pole, Pulling Cable, Instal
                 Accessories, dan Concrete Pole.
               </p>
+            </div>
+          )}
+
+          {docType === 'PL' && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Jumlah Halaman Punchlist (3 pasangan BEFORE/AFTER per halaman)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={30}
+                value={punchlistPageCount}
+                onChange={(e) => setPunchlistPageCount(Number(e.target.value) || 1)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-600 focus:outline-none"
+              />
             </div>
           )}
 

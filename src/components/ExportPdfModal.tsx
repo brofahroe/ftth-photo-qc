@@ -583,7 +583,7 @@ export const ExportPdfModal: React.FC<ExportPdfModalProps> = ({
                                   : 'bg-white text-left'
                             }`}
                           >
-                            {currentPage.descriptionPrefix}
+                            {slot.descriptionPrefix ?? currentPage.descriptionPrefix}
                             {slot.description}
                           </div>
                         </div>

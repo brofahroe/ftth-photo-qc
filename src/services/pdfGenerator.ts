@@ -176,6 +176,33 @@ function getLayoutMetrics(page: DocumentPage): LayoutMetrics {
         lineWidth: 0.85,
       };
 
+    case 'PL_PUNCHLIST':
+      return {
+        orientation: 'portrait',
+        pageW: A4_PORTRAIT_W,
+        pageH: A4_PORTRAIT_H,
+        left: 55.0,
+        totalW: 485.0,
+        headerTop: 38.0,
+        headerH: 46.0,
+        col1W: 130.0,
+        col2W: 95.0,
+        col3W: 72.0,
+        col4W: 188.0,
+        splitLogoCell: false,
+        headerFontSize: 7.0,
+        middleFontSize: 7.0,
+        gridTop: 100.0,
+        leftColW: 230.0,
+        rightColW: 230.0,
+        colGap: 25.0,
+        photoH: 185.0,
+        descH: 15.0,
+        rowGap: 18.0,
+        descFontSize: 7.4,
+        lineWidth: 0.85,
+      };
+
     case 'CW_FDT':
     case 'CW_FAT':
     case 'CW_SF_POLE':
@@ -574,7 +601,7 @@ export async function generateDocumentPdf(
         }
 
         // Description Text
-        const fullDesc = `${page.descriptionPrefix}${slot.description}`;
+        const fullDesc = `${slot.descriptionPrefix ?? page.descriptionPrefix}${slot.description}`;
         pdf.setTextColor(0, 0, 0);
         if (page.descriptionStyle === 'white-center') {
           drawFittedSingleLine(

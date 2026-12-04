@@ -269,6 +269,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
   const handleChangeSlotDescription = async (slotIndex: number, newDesc: string) => {
     if (!activePage) return;
     const pageId = activePage.id;
+    const pairedSlotIndex = slotIndex % 2 === 0 ? slotIndex + 1 : slotIndex - 1;
     await updateDocument(doc.id, (curr) => ({
       ...curr,
       pages: curr.pages.map((p) =>
@@ -276,7 +277,10 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
           ? {
               ...p,
               slots: p.slots.map((s) =>
-                s.slotIndex === slotIndex ? { ...s, description: newDesc } : s
+                s.slotIndex === slotIndex ||
+                (p.preset === 'PL_PUNCHLIST' && s.slotIndex === pairedSlotIndex)
+                  ? { ...s, description: newDesc }
+                  : s
               ),
             }
           : p
@@ -1119,7 +1123,7 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
                       slot={slot}
                       record={rec}
                       descriptionStyle={activePage.descriptionStyle}
-                      descriptionPrefix={activePage.descriptionPrefix}
+                      descriptionPrefix={slot.descriptionPrefix ?? activePage.descriptionPrefix}
                       isSwapSource={swapSourceSlot === slot.slotIndex}
                       isSwapModeActive={swapSourceSlot !== null}
                       busy={isBusy}
@@ -1163,6 +1167,11 @@ export const DocumentEditor: React.FC<DocumentEditorProps> = ({
           }
           defaultSplitterNumber={
             doc.docType === 'EL_SF' ? getNextOutputSplitterNumber(doc.pages) : undefined
+          }
+          defaultPunchlistCategory={
+            doc.docType === 'PL'
+              ? doc.pages.find((page) => page.preset === 'PL_PUNCHLIST')?.headerBottomText
+              : undefined
           }
           clusterId={doc.header.clusterId}
           clusterName={doc.header.clusterName}

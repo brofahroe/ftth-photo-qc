@@ -70,6 +70,7 @@ export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({
   const [clusterName, setClusterName] = useState<string>('KELURAHAN KAPUAN BLORA');
   const [clusterId, setClusterId] = useState<string>('CLRM07-99-021');
   const [firstDeviceCode, setFirstDeviceCode] = useState<string>('BLA-CPU-D05');
+  const [punchlistCategory, setPunchlistCategory] = useState('CW FDT 1');
 
   const [manualInputMode, setManualInputMode] = useState<boolean>(false);
   const [showSiteTableModal, setShowSiteTableModal] = useState<boolean>(false);
@@ -223,6 +224,11 @@ export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({
             );
           }
         }
+      } else if (docType === 'PL') {
+        initialPages.push(
+          createDocumentPage({ preset: 'PL_PUNCHLIST', deviceCode: punchlistCategory }),
+          createDocumentPage({ preset: 'PL_PUNCHLIST', deviceCode: punchlistCategory })
+        );
       } else {
         initialPages.push(createDocumentPage({ preset: 'IMPLE_STANDARD' }));
       }
@@ -275,7 +281,7 @@ export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({
               1. Pilih Jenis Dokumen
             </label>
             <div className="grid grid-cols-1 gap-2.5">
-              {(['CW', 'CW_SF', 'EL', 'EL_SF'] as DocumentType[]).map((type) => {
+              {(['CW', 'CW_SF', 'EL', 'EL_SF', 'PL'] as DocumentType[]).map((type) => {
                 const meta = DOCUMENT_TYPES[type];
                 const active = docType === type;
                 return (
@@ -303,6 +309,26 @@ export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({
               })}
             </div>
           </div>
+
+          {docType === 'PL' && (
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                Kategori Punchlist
+              </label>
+              <select
+                value={punchlistCategory}
+                onChange={(e) => setPunchlistCategory(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="CW FDT 1">CW FDT 1</option>
+                <option value="CW FDT 2">CW FDT 2</option>
+                <option value="EL">EL</option>
+              </select>
+              <p className="mt-1 text-xs text-slate-500">
+                Dokumen dimulai dengan 2 halaman, masing-masing memuat 3 pasangan foto BEFORE/AFTER.
+              </p>
+            </div>
+          )}
 
           {/* Copy header from existing document */}
           {existingDocs.length > 0 && (
@@ -522,7 +548,7 @@ export const NewDocumentModal: React.FC<NewDocumentModalProps> = ({
               </div>
 
               {/* Kode FDT Halaman Awal */}
-              {docType !== 'IMPLE' && (
+              {docType !== 'IMPLE' && docType !== 'PL' && (
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     Kode FDT Halaman Awal

@@ -465,6 +465,14 @@ export const Dashboard: React.FC<DashboardProps> = ({ onOpenDocument }) => {
                     },
                   ]
                 : []),
+              ...(docs.some((d) => d.docType === 'PL')
+                ? [
+                    {
+                      id: 'PL' as const,
+                      label: `FOTO PL (${docs.filter((d) => d.docType === 'PL').length})`,
+                    },
+                  ]
+                : []),
             ].map((tab) => (
               <button
                 key={tab.id}

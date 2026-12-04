@@ -98,6 +98,14 @@ export const DOCUMENT_TYPES: Record<DocumentType, DocumentTypeMeta> = {
     description: '10 foto per halaman (Grid 2x5): Digging, Instal Pole, Pulling Cable, Accessories, Concrete.',
     badgeColor: 'bg-emerald-100 text-emerald-800 border-emerald-200',
   },
+  PL: {
+    type: 'PL',
+    label: 'FOTO PL (Punchlist BEFORE & AFTER)',
+    shortLabel: 'FOTO PL',
+    defaultFileName: 'FOTO PL',
+    description: 'Dokumentasi foto kondisi BEFORE dan AFTER untuk CW FDT 1, CW FDT 2, atau EL.',
+    badgeColor: 'bg-rose-100 text-rose-800 border-rose-200',
+  },
 };
 
 export function generateId(): string {
@@ -286,6 +294,29 @@ export function createDocumentPage(opts: CreatePageOptions): DocumentPage {
           description: `Port ${startNum + i}`,
           photoId: null,
         })),
+      };
+    }
+
+    case 'PL_PUNCHLIST': {
+      const category = (opts.deviceCode || 'CW FDT 1').trim();
+      const slots = Array.from({ length: 6 }, (_, slotIndex) => ({
+        slotIndex,
+        description: '',
+        descriptionPrefix: slotIndex % 2 === 0 ? 'BEFORE :' : 'AFTER :',
+        photoId: null,
+      }));
+      return {
+        id,
+        preset: 'PL_PUNCHLIST',
+        headerTopText: 'PHOTO\nPUNCHLIST',
+        headerBottomText: category,
+        mergeMiddleHeader: false,
+        columns: 2,
+        rows: 3,
+        descriptionStyle: 'white-left',
+        descriptionPrefix: '',
+        showEmptySlotNumber: false,
+        slots,
       };
     }
 

@@ -1,4 +1,4 @@
-export type DocumentType = 'CW' | 'CW_SF' | 'EL' | 'EL_SF' | 'IMPLE';
+export type DocumentType = 'CW' | 'CW_SF' | 'EL' | 'EL_SF' | 'IMPLE' | 'PL';
 
 export type PagePresetType =
   | 'CW_FDT'
@@ -7,7 +7,8 @@ export type PagePresetType =
   | 'EL_INPUT_SPLITTER'
   | 'EL_OUTPUT_SPLITTER'
   | 'EL_OPM_FAT'
-  | 'IMPLE_STANDARD';
+  | 'IMPLE_STANDARD'
+  | 'PL_PUNCHLIST';
 
 export type PdfQualityPreset = 'light' | 'standard' | 'high';
 
@@ -48,6 +49,8 @@ export interface SlotItem {
   slotIndex: number; // 0-based index
   /** Label shown after "Description: " e.g. "FAT Tertutup" or "Port 1" */
   description: string;
+  /** Optional per-slot label, used for BEFORE/AFTER punchlist photos. */
+  descriptionPrefix?: string;
   /** Reference to PhotoRecord.id in IndexedDB photos table */
   photoId: string | null;
 }
